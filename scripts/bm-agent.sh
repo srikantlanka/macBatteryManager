@@ -52,9 +52,11 @@ while :; do
 
   enabled=$(cfg managementEnabled true)
   pct=$(/usr/sbin/ioreg -rn AppleSmartBattery | /usr/bin/awk -F'= ' '/"CurrentCapacity" =/ {print $2; exit}'); pct=$(num "$pct" 0)
-  plugged=false; /usr/sbin/ioreg -rn AppleSmartBattery | grep -q '"ExternalConnected" = Yes' && plugged=true
+  # Charger physically attached? "AdapterDetails" keeps its wattage even while batt cuts wall
+  # power ("ExternalConnected" then reads No either way).
+  plugged=false
+  /usr/sbin/ioreg -rn AppleSmartBattery | grep -qE '"AdapterDetails" = \{[^}]*"Watts"=[1-9]' && plugged=true
   adapter_off=false; echo "$st" | grep -q "Use power adapter: ✘" && adapter_off=true
-  $adapter_off && plugged=true   # batt cut wall power; the charger is still attached
   phase=$($BATT calibration status 2>&1 | /usr/bin/awk -F': *' '$1=="Phase" {print $2; exit}')
 
   want_limit=100; want_nd=false
@@ -84,12 +86,14 @@ while :; do
       [ "$phase" = "Idle" ] && $BATT adapter enable >/dev/null 2>&1
       if [ "$pct" -le "$want_limit" ]; then notify "Battery drained to ${pct}%" "Wall power restored; battery held at ${want_limit}%."
       else notify "Drain stopped" "Stopped at ${pct}% (management turned off or calibration started)."; fi
-    elif ! $adapter_off; then
+    elif ! $adapter_off && $plugged; then
       $BATT adapter disable >/dev/null 2>&1   # resume after a restart / re-plug
     fi
   elif [ "$req" -gt "$handled" ]; then
     echo "$req" > "$ST/drain-handled"
-    if [ "$enabled" = true ] && [ "$phase" = "Idle" ] && [ "$pct" -gt "$want_limit" ]; then
+    if [ "$enabled" = true ] && [ "$phase" = "Idle" ] && [ "$pct" -gt "$want_limit" ] && ! $plugged; then
+      notify "Drain not started" "Plug in the charger first; on battery the level falls to ${want_limit}% by itself as you use the Mac."
+    elif [ "$enabled" = true ] && [ "$phase" = "Idle" ] && [ "$pct" -gt "$want_limit" ]; then
       touch "$ST/draining"; $BATT adapter disable >/dev/null 2>&1
       notify "Draining battery" "From ${pct}% down to ${want_limit}% on battery power; wall power returns automatically."
     fi

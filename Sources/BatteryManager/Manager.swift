@@ -92,7 +92,8 @@ final class Manager: ObservableObject {
             }
         }
         let bat = Shell.run("/usr/sbin/ioreg", ["-rn", "AppleSmartBattery"]).out
-        s.plugged = bat.contains("\"ExternalConnected\" = Yes")
+        // Charger physically attached: "AdapterDetails" keeps its wattage even while batt cuts wall power.
+        s.plugged = bat.split(separator: "\n").contains { $0.contains("\"AdapterDetails\" = {") && $0.range(of: "\"Watts\"=[1-9]", options: .regularExpression) != nil }
         if s.charge == nil, let v = ioregValue(bat, "CurrentCapacity") { s.charge = Int(v) }
         s.cycles = ioregValue(bat, "CycleCount") ?? "—"
         s.lidClosed = Shell.run("/usr/sbin/ioreg", ["-r", "-k", "AppleClamshellState", "-d", "1"]).out
