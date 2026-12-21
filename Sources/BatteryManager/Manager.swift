@@ -2,7 +2,7 @@ import Foundation
 import ServiceManagement
 import SwiftUI
 
-/// Live state of the battery and the BatteryKeeper components.
+/// Live state of the battery and the BatteryManager components.
 struct Status {
     var brewInstalled = false
     var battInstalled = false
@@ -31,7 +31,7 @@ struct Status {
 }
 
 @MainActor
-final class Keeper: ObservableObject {
+final class Manager: ObservableObject {
     @Published var config = Config()        // edited in the UI
     @Published var saved = Config()         // what is deployed
     @Published var status = Status()
@@ -58,7 +58,7 @@ final class Keeper: ObservableObject {
 
     func refresh() {
         DispatchQueue.global(qos: .utility).async {
-            let s = Keeper.gatherStatus()
+            let s = Manager.gatherStatus()
             DispatchQueue.main.async { self.status = s }
         }
     }
@@ -73,7 +73,7 @@ final class Keeper: ObservableObject {
         s.legacyPresent = fm.fileExists(atPath: "/Library/LaunchDaemons/com.local.lidawake.plist")
             || fm.fileExists(atPath: Paths.legacyCalibrationPlist)
         s.agentRunning = Shell.run("/bin/launchctl", ["print", "gui/\(getuid())/\(Paths.agentLabel)"]).out.contains("state = running")
-        s.helperRunning = Shell.run("/bin/launchctl", ["print", "system/com.batterykeeper.helper"]).out.contains("state = running")
+        s.helperRunning = Shell.run("/bin/launchctl", ["print", "system/com.batterymanager.helper"]).out.contains("state = running")
 
         if s.battInstalled {
             let st = Shell.run(Shell.batt, ["status"])
@@ -177,7 +177,7 @@ final class Keeper: ObservableObject {
     func batt(_ args: [String], _ label: String) {
         background(label) {
             let r = Shell.run(Shell.batt, args)
-            return r.code == 0 ? "\(label): done" : "\(label) failed: \(Keeper.lastLine(r.out))"
+            return r.code == 0 ? "\(label): done" : "\(label) failed: \(Manager.lastLine(r.out))"
         }
     }
 
@@ -185,8 +185,8 @@ final class Keeper: ObservableObject {
         let url = config.ntfy.url
         background("Sending test") {
             let r = Shell.run("/usr/bin/curl", ["-fsS", "-m", "20", "-H", "Title: Mac battery: test", "-H", "Tags: battery",
-                                                "--data-binary", "Test from BatteryKeeper — notifications work.", url])
-            return r.code == 0 ? "Test notification sent" : "Test failed: \(Keeper.lastLine(r.out))"
+                                                "--data-binary", "Test from BatteryManager — notifications work.", url])
+            return r.code == 0 ? "Test notification sent" : "Test failed: \(Manager.lastLine(r.out))"
         }
     }
 
@@ -227,18 +227,19 @@ final class Keeper: ObservableObject {
         let res = Paths.resources
         busy = "Installing"
         DispatchQueue.global(qos: .userInitiated).async {
-            let user = Shell.run("/bin/bash", [res + "/bk-user.sh", "install", res])
+            let user = Shell.run("/bin/bash", [res + "/bm-user.sh", "install", res])
             DispatchQueue.main.async {
                 guard user.code == 0 else {
                     self.busy = nil
-                    self.message = "Install failed: \(Keeper.lastLine(user.out))"
+                    self.message = "Install failed: \(Manager.lastLine(user.out))"
                     return
                 }
-                let cmd = "/bin/bash \(Shell.q(res + "/bk-root.sh")) install \(Shell.q(NSUserName())) \(Shell.q(Paths.config)) \(Shell.q(res))"
+                let cmd = "/bin/bash \(Shell.q(res + "/bm-root.sh")) install \(Shell.q(NSUserName())) \(Shell.q(Paths.config)) \(Shell.q(res))"
                 let root = Shell.admin(cmd)
                 self.busy = nil
                 self.message = root.ok ? "Installed. Everything runs in the background now."
-                                       : "Admin step failed or was cancelled: \(Keeper.lastLine(root.out))"
+                                       : "Admin step failed or was cancelled: \(Manager.lastLine(root.out))"
+                if root.ok { Shell.run("/bin/bash", [res + "/bm-user.sh", "cleanup-legacy"]) }
                 self.refresh()
             }
         }
@@ -249,16 +250,16 @@ final class Keeper: ObservableObject {
         let restore = saved.restoreLimit
         busy = "Removing"
         DispatchQueue.global(qos: .userInitiated).async {
-            let user = Shell.run("/bin/bash", [res + "/bk-user.sh", "uninstall", String(restore)])
+            let user = Shell.run("/bin/bash", [res + "/bm-user.sh", "uninstall", String(restore)])
             DispatchQueue.main.async {
-                let root = Shell.admin("/bin/bash \(Shell.q(res + "/bk-root.sh")) uninstall")
+                let root = Shell.admin("/bin/bash \(Shell.q(res + "/bm-root.sh")) uninstall")
                 var msg = root.ok
                     ? "Removed. Charge limit set to \(restore)% (macOS setting), normal sleep restored."
-                    : "Admin step failed or was cancelled: \(Keeper.lastLine(root.out))"
-                if user.code != 0 { msg += " (agent cleanup: \(Keeper.lastLine(user.out)))" }
+                    : "Admin step failed or was cancelled: \(Manager.lastLine(root.out))"
+                if user.code != 0 { msg += " (agent cleanup: \(Manager.lastLine(user.out)))" }
                 if root.ok && uninstallBatt {
-                    let r = Shell.run("/bin/bash", [res + "/bk-user.sh", "remove-batt"])
-                    msg += r.code == 0 ? " batt uninstalled." : " batt uninstall failed: \(Keeper.lastLine(r.out))"
+                    let r = Shell.run("/bin/bash", [res + "/bm-user.sh", "remove-batt"])
+                    msg += r.code == 0 ? " batt uninstalled." : " batt uninstall failed: \(Manager.lastLine(r.out))"
                 }
                 self.busy = nil
                 self.message = msg
@@ -270,6 +271,15 @@ final class Keeper: ObservableObject {
     /// First install on a Mac that has the earlier hand-made setup: keep its limit, ntfy topic and last calibration.
     private func migrateIfNeeded() {
         let fm = FileManager.default
+        try? fm.createDirectory(atPath: Paths.supportDir, withIntermediateDirectories: true)
+        // Settings and state from the app's former name (BatteryKeeper).
+        if !fm.fileExists(atPath: Paths.config), fm.fileExists(atPath: Paths.legacySupportDir + "/config.json") {
+            try? fm.copyItem(atPath: Paths.legacySupportDir + "/config.json", toPath: Paths.config)
+            if !fm.fileExists(atPath: Paths.state) {
+                try? fm.copyItem(atPath: Paths.legacySupportDir + "/state", toPath: Paths.state)
+            }
+            if let c = Config.load() { config = c; saved = c }
+        }
         try? fm.createDirectory(atPath: Paths.state, withIntermediateDirectories: true)
         if Config.load() == nil {
             var c = config

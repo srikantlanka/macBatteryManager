@@ -1,5 +1,5 @@
 #!/bin/bash
-# BatteryKeeper lid helper — runs as root (LaunchDaemon com.batterykeeper.helper).
+# BatteryManager lid helper — runs as root (LaunchDaemon com.batterymanager.helper).
 # If "lidAwake" is on: keep the Mac awake with the lid closed while the charger is attached
 # (or while batt has cut wall power for a drain/calibration). Unplugged = normal sleep.
 # If "lidAwake" is off: normal sleep. Argument: path to the user's config.json.

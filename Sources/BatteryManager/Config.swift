@@ -55,16 +55,17 @@ struct Config: Codable, Equatable {
 
 enum Paths {
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
-    static let supportDir = home + "/Library/Application Support/BatteryKeeper"
+    static let supportDir = home + "/Library/Application Support/BatteryManager"
     static let config = supportDir + "/config.json"
     static let state = supportDir + "/state"
     static let agentLog = supportDir + "/agent.log"
-    static let agentPlist = home + "/Library/LaunchAgents/com.batterykeeper.agent.plist"
-    static let helperPlist = "/Library/LaunchDaemons/com.batterykeeper.helper.plist"
-    static let helperLog = "/var/log/batterykeeper-helper.log"
-    static let agentLabel = "com.batterykeeper.agent"
+    static let agentPlist = home + "/Library/LaunchAgents/com.batterymanager.agent.plist"
+    static let helperPlist = "/Library/LaunchDaemons/com.batterymanager.helper.plist"
+    static let helperLog = "/var/log/batterymanager-helper.log"
+    static let agentLabel = "com.batterymanager.agent"
     static var resources: String { Bundle.main.resourcePath ?? "" }
     // Hand-made setup from before the app existed (migrated on install).
+    static let legacySupportDir = home + "/Library/Application Support/BatteryKeeper"   // the app's former name
     static let legacyCalibrationPlist = home + "/Library/LaunchAgents/com.local.batt-calibrate.plist"
 }
 

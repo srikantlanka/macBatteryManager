@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "BatteryKeeper",
+    name: "BatteryManager",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "BatteryKeeper", path: "Sources/BatteryKeeper")
+        .executableTarget(name: "BatteryManager", path: "Sources/BatteryManager")
     ]
 )

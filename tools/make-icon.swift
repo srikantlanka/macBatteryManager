@@ -1,4 +1,4 @@
-// Renders the BatteryKeeper app icon into an .iconset folder. Usage: swift make-icon.swift <out.iconset>
+// Renders the BatteryManager app icon into an .iconset folder. Usage: swift make-icon.swift <out.iconset>
 import AppKit
 
 let out = CommandLine.arguments[1]

@@ -1,9 +1,9 @@
 #!/bin/bash
-# BatteryKeeper agent — runs as the logged-in user (LaunchAgent com.batterykeeper.agent, KeepAlive).
+# BatteryManager agent — runs as the logged-in user (LaunchAgent com.batterymanager.agent, KeepAlive).
 # Every 60 s it: applies config.json to batt (limit, no-drain), runs requested drains, starts the periodic
 # calibration (catching up if the Mac was off on the due date), and sends notifications (ntfy / macOS).
 # The app restarts this agent (launchctl kickstart -k) to apply changes immediately.
-DIR="$HOME/Library/Application Support/BatteryKeeper"
+DIR="$HOME/Library/Application Support/BatteryManager"
 CFG="$DIR/config.json"; ST="$DIR/state"; mkdir -p "$ST"
 BATT=/opt/homebrew/bin/batt
 
@@ -44,10 +44,10 @@ fail=0
 while :; do
   st=$($BATT status 2>&1)
   if [ $? -ne 0 ] || echo "$st" | grep -q "daemon not running"; then
-    fail=$((fail+1)); [ $fail -eq 10 ] && notify "BatteryKeeper problem" "The batt service has not responded for 10 minutes."
+    fail=$((fail+1)); [ $fail -eq 10 ] && notify "BatteryManager problem" "The batt service has not responded for 10 minutes."
     sleep 60; continue
   fi
-  [ $fail -ge 10 ] && notify "BatteryKeeper" "The batt service is responding again."
+  [ $fail -ge 10 ] && notify "BatteryManager" "The batt service is responding again."
   fail=0
 
   enabled=$(cfg managementEnabled true)

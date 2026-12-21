@@ -5,9 +5,9 @@ import SwiftUI
 /// from anywhere: at launch, when the app is opened again from Finder/Spotlight, or from the menu bar.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    let keeper = Keeper()
+    let manager = Manager()
     private var window: NSWindow?
-    private static let showNotification = Notification.Name("com.batterykeeper.app.show")
+    private static let showNotification = Notification.Name("com.batterymanager.app.show")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Single instance: if another copy is already running, ask it to show its window and quit.
@@ -41,8 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showWindow() {
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: MainView(keeper: keeper)))
-            w.title = "BatteryKeeper"
+            let w = NSWindow(contentViewController: NSHostingController(rootView: MainView(manager: manager)))
+            w.title = "BatteryManager"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.setContentSize(NSSize(width: 680, height: 600))
             w.isReleasedWhenClosed = false
@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             w.delegate = self
             window = w
         }
-        keeper.refresh()
+        manager.refresh()
         NSApp.setActivationPolicy(.regular)   // Dock icon + app menu while the window is open
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -58,25 +58,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 
 @main
-struct BatteryKeeperApp: App {
+struct BatteryManagerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(keeper: delegate.keeper, openWindow: { delegate.showWindow() })
+            MenuContent(manager: delegate.manager, openWindow: { delegate.showWindow() })
         } label: {
-            MenuLabel(keeper: delegate.keeper)
+            MenuLabel(manager: delegate.manager)
         }
         .menuBarExtraStyle(.menu)
     }
 }
 
 struct MenuLabel: View {
-    @ObservedObject var keeper: Keeper
+    @ObservedObject var manager: Manager
     var body: some View {
-        let pct = keeper.status.charge ?? 0
+        let pct = manager.status.charge ?? 0
         let icon = pct >= 88 ? "battery.100percent" : pct >= 63 ? "battery.75percent"
             : pct >= 38 ? "battery.50percent" : pct >= 13 ? "battery.25percent" : "battery.0percent"
-        Image(systemName: keeper.status.fullyInstalled ? icon : "exclamationmark.triangle")
+        Image(systemName: manager.status.fullyInstalled ? icon : "exclamationmark.triangle")
     }
 }
