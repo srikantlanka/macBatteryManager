@@ -1,51 +1,58 @@
 #!/bin/bash
-# BatteryManager agent — runs as the logged-in user (LaunchAgent com.batterymanager.agent, KeepAlive).
-# Every 60 s it: applies config.json to batt (limit, no-drain), runs requested drains, starts the periodic
-# calibration (catching up if the Mac was off on the due date), and sends notifications (ntfy / macOS).
-# The app restarts this agent (launchctl kickstart -k) to apply changes immediately.
-DIR="$HOME/Library/Application Support/BatteryManager"
-CFG="$DIR/config.json"; ST="$DIR/state"; mkdir -p "$ST"
+# BatteryManager agent — runs as root (LaunchDaemon com.batterymanager.agent), one per Mac.
+# The battery belongs to the whole Mac, so there is one set of settings for every account:
+#   /Library/Preferences/BatteryManager/config.json   (any admin can edit it via the app)
+# About every minute, and within 5 s of a settings change, it: applies the limit and no-drain
+# to batt, runs requested drains, starts the periodic calibration (catching up if the Mac was
+# off on the due date), and sends notifications (ntfy, and macOS to whoever is at the screen).
+CFG="/Library/Preferences/BatteryManager/config.json"
+ST="/Library/Application Support/BatteryManager/state"; mkdir -p "$ST"
 BATT=/opt/homebrew/bin/batt
 
 log() { echo "$(date '+%F %T') $*"; }
 cfg() { local v; v=$(/usr/bin/plutil -extract "$1" raw -o - "$CFG" 2>/dev/null) && echo "$v" || echo "$2"; }
 num() { [[ "$1" =~ ^[0-9]+$ ]] && echo "$1" || echo "$2"; }
+cfg_mtime() { stat -f %m "$CFG" 2>/dev/null || echo 0; }
+
 notify() {  # notify <title> <message>
   log "notify: $1 — $2"
   if [ "$(cfg ntfy.enabled false)" = true ]; then
     local url; url=$(cfg ntfy.url "")
-    [ -n "$url" ] && { /usr/bin/curl -fsS -m 20 -H "Title: $1" -H "Tags: battery" --data-binary "$2" "$url" >/dev/null || log "ntfy send failed"; }
+    case "$url" in
+      https://*|http://*) /usr/bin/curl -fsS -m 20 -H "Title: $1" -H "Tags: battery" --data-binary "$2" "$url" >/dev/null || log "ntfy send failed" ;;
+      "") ;;
+      *) log "ntfy url is not http(s); not sending" ;;
+    esac
   fi
   if [ "$(cfg macNotifications true)" = true ]; then
-    /usr/bin/osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$1" "$2" >/dev/null 2>&1
+    local user uid
+    user=$(stat -f %Su /dev/console 2>/dev/null)
+    if [ -n "$user" ] && [ "$user" != root ] && uid=$(id -u "$user" 2>/dev/null); then
+      /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" /usr/bin/osascript \
+        -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' \
+        "$1" "$2" >/dev/null 2>&1
+    fi
   fi
 }
 
-# Default config (used when installed without the app, e.g. over SSH).
-if [ ! -f "$CFG" ]; then
-  cat > "$CFG" <<'JSON'
-{
-  "managementEnabled" : true,
-  "chargeLimit" : 50,
-  "noDrain" : true,
-  "lidAwake" : true,
-  "macNotifications" : true,
-  "restoreLimit" : 80,
-  "drainRequest" : 0,
-  "calibration" : { "enabled" : true, "intervalMonths" : 3, "dischargeThreshold" : 15 },
-  "ntfy" : { "enabled" : false, "url" : "" }
+# Wait up to $1 seconds, returning early when the settings file changes.
+wait_or_change() {
+  local m; m=$(cfg_mtime)
+  for _ in $(seq $(( $1 / 5 ))); do sleep 5; [ "$(cfg_mtime)" != "$m" ] && return; done
 }
-JSON
-  log "created default config"
-fi
+
 [ -f "$ST/cal-last-run" ] || date +%F > "$ST/cal-last-run"   # first calibration one period from now
 
 fail=0
 while :; do
+  # Skip the round if the settings can't be read (missing, or mid-write) rather than act on defaults.
+  if ! /usr/bin/plutil -extract managementEnabled raw -o - "$CFG" >/dev/null 2>&1; then
+    log "settings unreadable: $CFG"; wait_or_change 60; continue
+  fi
   st=$($BATT status 2>&1)
   if [ $? -ne 0 ] || echo "$st" | grep -q "daemon not running"; then
     fail=$((fail+1)); [ $fail -eq 10 ] && notify "BatteryManager problem" "The batt service has not responded for 10 minutes."
-    sleep 60; continue
+    wait_or_change 60; continue
   fi
   [ $fail -ge 10 ] && notify "BatteryManager" "The batt service is responding again."
   fail=0
@@ -127,5 +134,5 @@ while :; do
     fi
   fi
 
-  sleep 60
+  wait_or_change 60
 done

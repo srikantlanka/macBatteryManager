@@ -45,7 +45,8 @@ final class Manager: ObservableObject {
     private var timer: Timer?
 
     init() {
-        if let c = Config.load() { config = c; saved = c }
+        // Shared settings once installed; before that, this account's older settings (if any).
+        if let c = Config.load() ?? Config.load(Paths.perUserConfig) { config = c; saved = c }
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
@@ -70,9 +71,10 @@ final class Manager: ObservableObject {
         s.battInstalled = fm.isExecutableFile(atPath: Shell.batt)
         s.agentInstalled = fm.fileExists(atPath: Paths.agentPlist)
         s.helperInstalled = fm.fileExists(atPath: Paths.helperPlist)
-        s.legacyPresent = fm.fileExists(atPath: "/Library/LaunchDaemons/com.local.lidawake.plist")
-            || fm.fileExists(atPath: Paths.legacyCalibrationPlist)
-        s.agentRunning = Shell.run("/bin/launchctl", ["print", "gui/\(getuid())/\(Paths.agentLabel)"]).out.contains("state = running")
+        s.legacyPresent = fm.fileExists(atPath: Paths.perUserAgentPlist)
+            || fm.fileExists(atPath: "/Library/LaunchDaemons/com.local.lidawake.plist")
+            || fm.fileExists(atPath: "/Library/LaunchDaemons/com.batterykeeper.helper.plist")
+        s.agentRunning = Shell.run("/bin/launchctl", ["print", "system/com.batterymanager.agent"]).out.contains("state = running")
         s.helperRunning = Shell.run("/bin/launchctl", ["print", "system/com.batterymanager.helper"]).out.contains("state = running")
 
         if s.battInstalled {
@@ -159,8 +161,7 @@ final class Manager: ObservableObject {
         do {
             try c.save()
             config = c; saved = c
-            kickAgent()
-            message = "\(note). The background service applies it within a few seconds."
+            message = "\(note). The background service picks it up within about 5 seconds."
         } catch {
             message = "Could not save settings: \(error.localizedDescription)"
         }
@@ -168,10 +169,6 @@ final class Manager: ObservableObject {
     }
 
     func revert() { config = saved }
-
-    private func kickAgent() {
-        Shell.run("/bin/launchctl", ["kickstart", "-k", "gui/\(getuid())/\(Paths.agentLabel)"])
-    }
 
     // MARK: One-off actions
 
@@ -224,23 +221,30 @@ final class Manager: ObservableObject {
     // MARK: Install / remove
 
     func install() {
-        migrateIfNeeded()
         let res = Paths.resources
+        // Settings to carry over if this Mac has no shared settings yet: this account's older ones,
+        // else whatever is in the window now (so edits made before installing are kept).
+        var migrate = ""
+        if FileManager.default.fileExists(atPath: Paths.perUserConfig) {
+            migrate = Paths.perUserConfig
+        } else if let data = try? config.encoded() {
+            let tmp = NSTemporaryDirectory() + "batterymanager-initial.json"
+            if (try? data.write(to: URL(fileURLWithPath: tmp))) != nil { migrate = tmp }
+        }
         busy = "Installing"
         DispatchQueue.global(qos: .userInitiated).async {
-            let user = Shell.run("/bin/bash", [res + "/bm-user.sh", "install", res])
+            let user = Shell.run("/bin/bash", [res + "/bm-user.sh", "install"])
             DispatchQueue.main.async {
                 guard user.code == 0 else {
                     self.busy = nil
                     self.message = "Install failed: \(Manager.lastLine(user.out))"
                     return
                 }
-                let cmd = "/bin/bash \(Shell.q(res + "/bm-root.sh")) install \(Shell.q(NSUserName())) \(Shell.q(Paths.config)) \(Shell.q(res))"
-                let root = Shell.admin(cmd)
+                let root = Shell.admin("/bin/bash \(Shell.q(res + "/bm-root.sh")) install \(Shell.q(res)) \(Shell.q(migrate))")
                 self.busy = nil
-                self.message = root.ok ? "Installed. Everything runs in the background now."
+                self.message = root.ok ? "Installed for this Mac. Settings are shared by every account and run in the background."
                                        : "Admin step failed or was cancelled: \(Manager.lastLine(root.out))"
-                if root.ok { Shell.run("/bin/bash", [res + "/bm-user.sh", "cleanup-legacy"]) }
+                if let c = Config.load() { self.config = c; self.saved = c }
                 self.refresh()
             }
         }
@@ -250,60 +254,20 @@ final class Manager: ObservableObject {
         let res = Paths.resources
         let restore = saved.restoreLimit
         busy = "Removing"
+        let root = Shell.admin("/bin/bash \(Shell.q(res + "/bm-root.sh")) uninstall \(restore)")
+        var msg = root.ok
+            ? "Removed. Charge limit set to \(restore)% (macOS setting), normal sleep restored."
+            : "Admin step failed or was cancelled: \(Manager.lastLine(root.out))"
         DispatchQueue.global(qos: .userInitiated).async {
-            let user = Shell.run("/bin/bash", [res + "/bm-user.sh", "uninstall", String(restore)])
+            if root.ok && uninstallBatt {
+                let r = Shell.run("/bin/bash", [res + "/bm-user.sh", "remove-batt"])
+                msg += r.code == 0 ? " batt uninstalled." : " batt uninstall failed: \(Manager.lastLine(r.out))"
+            }
             DispatchQueue.main.async {
-                let root = Shell.admin("/bin/bash \(Shell.q(res + "/bm-root.sh")) uninstall")
-                var msg = root.ok
-                    ? "Removed. Charge limit set to \(restore)% (macOS setting), normal sleep restored."
-                    : "Admin step failed or was cancelled: \(Manager.lastLine(root.out))"
-                if user.code != 0 { msg += " (agent cleanup: \(Manager.lastLine(user.out)))" }
-                if root.ok && uninstallBatt {
-                    let r = Shell.run("/bin/bash", [res + "/bm-user.sh", "remove-batt"])
-                    msg += r.code == 0 ? " batt uninstalled." : " batt uninstall failed: \(Manager.lastLine(r.out))"
-                }
                 self.busy = nil
                 self.message = msg
                 self.refresh()
             }
         }
-    }
-
-    /// First install on a Mac that has the earlier hand-made setup: keep its limit, ntfy topic and last calibration.
-    private func migrateIfNeeded() {
-        let fm = FileManager.default
-        try? fm.createDirectory(atPath: Paths.supportDir, withIntermediateDirectories: true)
-        // Settings and state from the app's former name (BatteryKeeper).
-        if !fm.fileExists(atPath: Paths.config), fm.fileExists(atPath: Paths.legacySupportDir + "/config.json") {
-            try? fm.copyItem(atPath: Paths.legacySupportDir + "/config.json", toPath: Paths.config)
-            if !fm.fileExists(atPath: Paths.state) {
-                try? fm.copyItem(atPath: Paths.legacySupportDir + "/state", toPath: Paths.state)
-            }
-            if let c = Config.load() { config = c; saved = c }
-        }
-        try? fm.createDirectory(atPath: Paths.state, withIntermediateDirectories: true)
-        if Config.load() == nil {
-            var c = config
-            if let l = status.limit, (10...99).contains(l) { c.chargeLimit = l }
-            if let dir = legacyCalibrationDir(),
-               let text = try? String(contentsOfFile: dir + "/config", encoding: .utf8),
-               let line = text.split(separator: "\n").first(where: { $0.hasPrefix("NTFY_URL=") }) {
-                c.ntfy.url = String(line.dropFirst("NTFY_URL=".count))
-                c.ntfy.enabled = !c.ntfy.url.isEmpty
-            }
-            try? c.save()
-            config = c; saved = c
-        }
-        let lastRun = Paths.state + "/cal-last-run"
-        if !fm.fileExists(atPath: lastRun), let dir = legacyCalibrationDir(), fm.fileExists(atPath: dir + "/last-run") {
-            try? fm.copyItem(atPath: dir + "/last-run", toPath: lastRun)
-        }
-    }
-
-    private func legacyCalibrationDir() -> String? {
-        guard let data = FileManager.default.contents(atPath: Paths.legacyCalibrationPlist),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let args = plist["ProgramArguments"] as? [String], let script = args.first else { return nil }
-        return (script as NSString).deletingLastPathComponent
     }
 }

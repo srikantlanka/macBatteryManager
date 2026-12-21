@@ -15,18 +15,31 @@ as a server with the lid closed, and for a laptop that is used only now and then
 
 ## How it fits together
 
+There is one setup per Mac, shared by every account: the battery belongs to the whole Mac, so
+whichever account opens the app sees and changes the same settings, and everything keeps
+running whoever is logged in (or nobody).
+
 | Piece | Runs as | Job |
 |---|---|---|
-| `BatteryManager.app` | user | Settings window + menu bar; writes `config.json` |
-| `scripts/bm-agent.sh` | user (LaunchAgent `com.batterymanager.agent`) | Applies the config to batt, drains, calibrates, notifies |
-| `scripts/bm-helper.sh` | root (LaunchDaemon `com.batterymanager.helper`) | Lid-closed stay-awake (`pmset disablesleep`) |
-| `scripts/bm-user.sh`, `scripts/bm-root.sh` | user / root | Install and uninstall; usable over SSH |
+| `BatteryManager.app` | any admin account | Settings window + menu bar; writes the shared `config.json` |
+| `scripts/bm-agent.sh` | root (LaunchDaemon `com.batterymanager.agent`) | Applies the settings to batt, drains, calibrates, notifies |
+| `scripts/bm-helper.sh` | root (LaunchDaemon `com.batterymanager.helper`) | Lid-closed stay-awake (`pmset disablesleep`), display off with the lid closed |
+| `scripts/bm-root.sh` | root | Install, migrate older setups, uninstall; usable over SSH |
+| `scripts/bm-user.sh` | user | Installs batt with Homebrew (Homebrew refuses to run as root) |
 
-Settings: `~/Library/Application Support/BatteryManager/config.json`. Agent log is next to it;
-helper log is `/var/log/batterymanager-helper.log`.
+| Path | Owner | Contents |
+|---|---|---|
+| `/Library/Preferences/BatteryManager/config.json` | root:admin, 664 | Settings, including ntfy; any admin can edit |
+| `/Library/Application Support/BatteryManager/` | root only | The two scripts above and their state |
+| `/var/log/batterymanager-agent.log`, `-helper.log` | root | Logs |
 
-macOS reports "battery" and "charger disconnected" while batt has cut wall power, so the lid
-helper also stays awake whenever `batt adapter status` says the adapter is disabled.
+The scripts that run as root live in a root-only folder, apart from the admin-editable settings,
+so that a program running as an admin cannot swap them out. The agent re-reads the settings
+within about 5 seconds of a change, so the app never needs admin rights to apply them.
+
+macOS reports "charger disconnected" while batt has cut wall power, plugged in or not. The
+charger's wattage in `AdapterDetails` stays while one is physically attached, so that is what
+decides whether a drain may start and whether the lid helper keeps the Mac awake.
 
 ## Build
 
@@ -49,14 +62,12 @@ Over SSH, after copying the app to `/Applications`:
 
 ```sh
 R=/Applications/BatteryManager.app/Contents/Resources
-brew install batt
-bash $R/bm-user.sh install $R
-sudo bash $R/bm-root.sh install "$USER" "$HOME/Library/Application Support/BatteryManager/config.json" $R
+bash $R/bm-user.sh install                 # batt via Homebrew, if missing
+sudo bash $R/bm-root.sh install $R [old-settings.json]
 ```
 
-This app was first called BatteryKeeper. Installing migrates an existing BatteryKeeper setup
-(settings, state, background services). Over SSH, finish with `bash $R/bm-user.sh cleanup-legacy`
-to remove the old settings folder.
+Installing migrates older setups: per-account BatteryManager installs (from every account on
+the Mac) and the app's former name, BatteryKeeper. Existing shared settings are always kept.
 
 ## Security notes
 
@@ -75,8 +86,9 @@ to remove the old settings folder.
   topic ("New random topic" in the app); messages only contain battery levels and status.
 - **Signing.** Builds are ad-hoc signed, so macOS warns the first time the app is opened on
   another Mac.
-- **No data leaves the Mac** except notifications you enable (ntfy), and settings stay in
-  `~/Library/Application Support/BatteryManager`.
+- **Shared settings.** Any administrator account on the Mac can change the settings, including
+  the ntfy topic. Standard accounts can view them but not change them.
+- **No data leaves the Mac** except notifications you enable (ntfy).
 
 ## Licence
 

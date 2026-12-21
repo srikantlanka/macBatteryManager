@@ -54,31 +54,47 @@ struct Config: Codable, Equatable {
 }
 
 enum Paths {
-    static let home = FileManager.default.homeDirectoryForCurrentUser.path
-    static let supportDir = home + "/Library/Application Support/BatteryManager"
-    static let config = supportDir + "/config.json"
-    static let state = supportDir + "/state"
-    static let agentLog = supportDir + "/agent.log"
-    static let agentPlist = home + "/Library/LaunchAgents/com.batterymanager.agent.plist"
-    static let helperPlist = "/Library/LaunchDaemons/com.batterymanager.helper.plist"
+    // One setup per Mac, shared by every account (the battery belongs to the whole Mac).
+    static let prefDir = "/Library/Preferences/BatteryManager"          // admins may write
+    static let config = prefDir + "/config.json"
+    static let appDir = "/Library/Application Support/BatteryManager"   // root only
+    static let state = appDir + "/state"
+    static let agentLog = "/var/log/batterymanager-agent.log"
     static let helperLog = "/var/log/batterymanager-helper.log"
-    static let agentLabel = "com.batterymanager.agent"
+    static let agentPlist = "/Library/LaunchDaemons/com.batterymanager.agent.plist"
+    static let helperPlist = "/Library/LaunchDaemons/com.batterymanager.helper.plist"
     static var resources: String { Bundle.main.resourcePath ?? "" }
-    // Hand-made setup from before the app existed (migrated on install).
-    static let legacySupportDir = home + "/Library/Application Support/BatteryKeeper"   // the app's former name
-    static let legacyCalibrationPlist = home + "/Library/LaunchAgents/com.local.batt-calibrate.plist"
+    // This account's settings from before settings were shared; Install migrates them.
+    static let home = FileManager.default.homeDirectoryForCurrentUser.path
+    static let perUserConfig = home + "/Library/Application Support/BatteryManager/config.json"
+    static let perUserAgentPlist = home + "/Library/LaunchAgents/com.batterymanager.agent.plist"
+}
+
+enum SaveError: LocalizedError {
+    case notWritable
+    var errorDescription: String? {
+        "settings can only be changed from an administrator account, once BatteryManager is installed (Setup > Install)"
+    }
 }
 
 extension Config {
-    static func load() -> Config? {
-        guard let data = FileManager.default.contents(atPath: Paths.config) else { return nil }
+    static func load(_ path: String = Paths.config) -> Config? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
         return try? JSONDecoder().decode(Config.self, from: data)
     }
 
-    func save() throws {
-        try FileManager.default.createDirectory(atPath: Paths.supportDir, withIntermediateDirectories: true)
+    func encoded() throws -> Data {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try enc.encode(self).write(to: URL(fileURLWithPath: Paths.config), options: .atomic)
+        return try enc.encode(self)
+    }
+
+    /// Writes the shared settings. The atomic write replaces the file with one owned by this
+    /// account, so reset it to group admin, mode 664, to keep it editable from every admin account.
+    func save() throws {
+        let fm = FileManager.default
+        guard fm.isWritableFile(atPath: Paths.prefDir) else { throw SaveError.notWritable }
+        try encoded().write(to: URL(fileURLWithPath: Paths.config), options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o664, .groupOwnerAccountName: "admin"], ofItemAtPath: Paths.config)
     }
 }

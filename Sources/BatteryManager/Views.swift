@@ -219,7 +219,9 @@ struct SetupTab: View {
                 check("batt service running", s.daemonRunning)
                 check("Background agent (battery, drain, calibration)", s.agentRunning, s.agentInstalled && !s.agentRunning ? "installed, not running" : "")
                 check("Lid helper (admin)", s.helperRunning, s.helperInstalled && !s.helperRunning ? "installed, not running" : "")
-                if s.legacyPresent { Text("Older hand-made helpers found; Install replaces them.").font(.caption) }
+                if s.legacyPresent { Text("An older per-account setup was found; Install moves it to the shared setup.").font(.caption) }
+                Text("One setup for the whole Mac: every account sees and changes the same settings.")
+                    .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button(s.fullyInstalled ? "Repair / reinstall" : "Install") { manager.install() }
                         .disabled(!s.brewInstalled || manager.busy != nil)
