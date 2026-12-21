@@ -144,7 +144,7 @@ struct LidTab: View {
         Form {
             Section {
                 Toggle("Stay awake with the lid closed while plugged in", isOn: $manager.config.lidAwake)
-                Text("Unplugged, the Mac sleeps normally when you close the lid, so it is safe in a bag. Off = normal Mac behaviour.")
+                Text("With the lid closed the built-in display is switched off; the Mac keeps running. Unplugged, it sleeps normally when you close the lid, so it is safe in a bag. Off = normal Mac behaviour.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

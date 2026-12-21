@@ -8,7 +8,7 @@ as a server with the lid closed, and for a laptop that is used only now and then
 
 - **Charge limit** (10–100%) with **no-drain**: the Mac runs from wall power and the battery sits idle at the limit.
 - **Drain to limit**: lowers the battery to a new limit on battery power with the charger still plugged in, then restores wall power.
-- **Lid closed, stay awake** while the charger is attached (normal sleep when unplugged).
+- **Lid closed, stay awake** while the charger is attached (normal sleep when unplugged). The built-in display is switched off while the lid is closed.
 - **Calibration** every 1–12 months, catching up if the Mac was off on the due date.
 - **Notifications** via macOS and [ntfy](https://ntfy.sh).
 - **Restore Mac defaults**: removes everything and returns to normal macOS behaviour.
